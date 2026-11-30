@@ -1,13 +1,19 @@
-
+import numpy as np
 import streamlit as st
+from PIL import ImageDraw
 
-st.set_page_config(
-    page_title="객체 탐지 스튜디오",
-    page_icon="📷",
-    layout="wide"
-)
+from cropper import crop_objects_to_png
 
-st.markdown("""
+
+CATEGORY_CLASSES = {
+    "전체": None,
+    "자전거": "bicycle",
+    "사람": "person",
+    "자동차": "car",
+}
+CLASS_LABELS = {"bicycle": "자전거", "person": "사람", "car": "자동차"}
+
+PAGE_STYLE = """
 <style>
     .block-container {
         max-width: 1400px;
@@ -26,110 +32,82 @@ st.markdown("""
         font-weight: 600;
     }
 </style>
-""", unsafe_allow_html=True)
+"""
 
-st.title("📷 객체 탐지 스튜디오")
-st.caption("YOLO 및 OpenCV 기반 이미지 객체 탐지 프로그램")
 
-st.divider()
-
-# 탐지 결과 저장 공간
-if "detected_objects" not in st.session_state:
-    st.session_state.detected_objects = []
-
-if "selected_category" not in st.session_state:
-    st.session_state.selected_category = "전체"
-
-# 1. 이미지 업로드
-st.subheader("이미지 업로드")
-
-uploaded_file = st.file_uploader(
-    "분석할 이미지를 업로드하세요.",
-    type=["jpg", "jpeg", "png"]
-)
-
-if uploaded_file:
-    st.success(f"업로드 완료: {uploaded_file.name}")
-
-    st.image(
-        uploaded_file,
-        caption="업로드한 원본 이미지",
-        use_container_width=True
+def render_upload():
+    st.set_page_config(page_title="객체 탐지 스튜디오", page_icon="📷", layout="wide")
+    st.markdown(PAGE_STYLE, unsafe_allow_html=True)
+    st.title("📷 객체 탐지 스튜디오")
+    return st.file_uploader(
+        "분석할 이미지를 업로드하세요.",
+        type=["jpg", "jpeg", "png"],
+        max_upload_size=10,
     )
 
-detect_button = st.button(
-    "객체 탐지 시작",
-    type="primary",
-    use_container_width=True,
-    disabled=uploaded_file is None
-)
 
-if detect_button:
-    st.info("YOLO 탐지 기능 연결 대기 중입니다.")
+def select_category(category):
+    st.session_state.selected_category = category
 
-st.divider()
 
-# 2. 객체 종류별 필터
-st.subheader("객체 종류")
+def render_category_buttons():
+    selected_category = st.session_state.selected_category
+    columns = st.columns(len(CATEGORY_CLASSES))
 
-categories = ["전체", "자전거", "사람", "자동차"]
+    for column, category in zip(columns, CATEGORY_CLASSES):
+        button_type = "secondary"
+        if category == selected_category:
+            button_type = "primary"
 
-columns = st.columns(4)
-
-for i, category in enumerate(categories):
-    with columns[i]:
-        if st.button(
+        column.button(
             category,
             key=f"category_{category}",
-            type=(
-                "primary"
-                if st.session_state.selected_category == category
-                else "secondary"
-            ),
-            use_container_width=True
-        ):
-            st.session_state.selected_category = category
-            st.rerun()
+            type=button_type,
+            width="stretch",
+            on_click=select_category,
+            args=(category,),
+        )
 
-st.divider()
+    return CATEGORY_CLASSES[selected_category]
 
-# 3. 선택한 객체 이미지 표시
-selected_category = st.session_state.selected_category
 
-st.subheader(f"{selected_category} 탐지 결과")
+def render_results(image, selected_objects):
+    annotated_image = image.copy()
+    draw = ImageDraw.Draw(annotated_image)
+    line_width = max(2, min(image.size) // 220)
 
-# 팀원 YOLO/OpenCV 코드와 연결할 데이터
-detected_objects = st.session_state.detected_objects
+    for detected_object in selected_objects:
+        left, top, right, bottom = detected_object["box"]
+        draw.rectangle(
+            (left, top, right - 1, bottom - 1),
+            outline="#19dc82",
+            width=line_width,
+        )
 
-# 선택한 종류에 따라 객체 필터링
-if selected_category == "전체":
-    filtered_objects = detected_objects
-else:
-    filtered_objects = [
-        obj for obj in detected_objects
-        if obj["name"] == selected_category
-    ]
+    st.markdown(f"**{st.session_state.selected_category} · {len(selected_objects)}개**")
+    st.image(annotated_image, caption="탐지 결과", width="stretch")
 
-# 탐지 결과 이미지 표시
-if filtered_objects:
+    if not selected_objects:
+        st.info("탐지된 객체가 없습니다")
+        return
+
+    st.subheader("추출 미리 보기")
     columns = st.columns(3)
+    image_pixels = np.asarray(image)
+    label_counts = {}
+    preview_index = 0
 
-    for i, obj in enumerate(filtered_objects):
-        with columns[i % 3]:
-            st.image(
-                obj["image"],
-                caption=f'{obj["name"]} ({obj["confidence"]:.1%})',
-                use_container_width=True
-            )
+    # 객체 하나씩 잘라 각 PNG와 해당 객체의 이름을 함께 표시합니다.
+    for detected_object in selected_objects:
+        png_images = crop_objects_to_png(image_pixels, [detected_object["box"]])
+        if not png_images:
+            continue
 
-else:
-    if not uploaded_file:
-        st.info("먼저 이미지를 업로드해주세요.")
-    elif not detected_objects:
-        st.info("객체 탐지를 진행하면 결과 이미지가 표시됩니다.")
-    else:
-        st.info("선택한 종류의 탐지 결과가 없습니다.")
+        name = detected_object["name"]
+        label = CLASS_LABELS.get(name, name)
+        count = label_counts.get(label, 0) + 1
+        label_counts[label] = count
 
-st.divider()
-
-st.caption("객체 탐지 스튜디오 | YOLO + OpenCV")
+        column = columns[preview_index % len(columns)]
+        column.image(png_images[0], caption=f"{label} {count}", width="stretch")
+        preview_index += 1
