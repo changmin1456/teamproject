@@ -30,7 +30,6 @@ def crop_objects_to_png(
         return []
 
     h, w = image_rgb.shape[:2]
-    image_bgr = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2BGR)
     png_list: list[bytes] = []
 
     for box in bboxes:
@@ -52,7 +51,8 @@ def crop_objects_to_png(
         if x2_c <= x1_c or y2_c <= y1_c:
             continue
 
-        cropped_bgr = image_bgr[y1_c:y2_c, x1_c:x2_c]
+        cropped_rgb = image_rgb[y1_c:y2_c, x1_c:x2_c]
+        cropped_bgr = cv2.cvtColor(cropped_rgb, cv2.COLOR_RGB2BGR)
         ok, encoded = cv2.imencode(".png", cropped_bgr)
         if ok:
             png_list.append(encoded.tobytes())
