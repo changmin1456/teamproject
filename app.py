@@ -26,7 +26,7 @@ def detect_objects(image):
 
     model, model_lock = load_model()
     with model_lock:
-        results = model.predict(model_image, conf=0.25, device="cpu", verbose=False)
+        results = model.predict(model_image, conf=0.20, imgsz=960, device="cpu", verbose=False)
 
     result = results[0]
     detected_objects = []
